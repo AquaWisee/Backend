@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Aquawise.Api/Aquawise.Api.csproj" />
+  <Project Path="Aquawise.Api.Tests/Aquawise.Api.Tests.csproj" />
+</Solution>

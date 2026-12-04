@@ -1,0 +1,29 @@
+# Secrets
+.env
+firmware/include/secrets.h
+mqtt/config/passwd
+mqtt/certs/*
+!mqtt/certs/.gitkeep
+
+# Runtime data
+volumes/
+
+# .NET
+backend/**/bin/
+backend/**/obj/
+*.user
+.vs/
+
+# PlatformIO
+firmware/.pio/
+firmware/.vscode/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+
+.env
+
+docs/
+
+

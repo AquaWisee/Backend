@@ -1,0 +1,99 @@
+# AQUAWISE backend stack (PRD §6.9): api, db, mqtt, proxy.
+# The same file runs on the cloud VM and on a laptop (demo fallback); only .env differs.
+#
+#   cp .env.example .env && scripts/init-env.sh     # fill secrets
+#   docker compose up -d --build
+#
+# Public ports: 443 (web + API via Caddy), 8883 (MQTT over TLS). 80 only redirects
+# to HTTPS. PostgreSQL and the broker's plain 1883 listener are never published.
+
+name: aquawise
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aquawise}
+      POSTGRES_USER: ${POSTGRES_USER:-aquawise}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # Schema is NOT created here: the API applies its SQL migrations on startup
+      # (backend/Aquawise.Api/Data/Migrations).
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    restart: unless-stopped
+    ports:
+      - "8883:8883"       # MQTT over TLS for the ESP32 nodes
+    volumes:
+      - ./mqtt/config:/mosquitto/config          # mosquitto.conf, acl, passwd
+      - ./mqtt/certs:/mosquitto/certs:ro          # server.crt / server.key
+      - mqtt-data:/mosquitto/data                 # retained status + QoS 1 queues
+    logging: *logging
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__Aquawise: "Host=db;Port=5432;Database=${POSTGRES_DB:-aquawise};Username=${POSTGRES_USER:-aquawise};Password=${POSTGRES_PASSWORD}"
+      # Inside the Docker network the API uses the plain listener; nodes use TLS on 8883.
+      Mqtt__Host: mqtt
+      Mqtt__Port: "1883"
+      Mqtt__Username: ${MQTT_BACKEND_USER:-aquawise-backend}
+      Mqtt__Password: ${MQTT_BACKEND_PASSWORD:?set MQTT_BACKEND_PASSWORD in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Jwt__Issuer: https://${DOMAIN}
+      # First ADMIN account, created on startup only if no active admin exists.
+      Bootstrap__AdminEmail: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      Bootstrap__AdminPassword: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Scalar API reference at /scalar (keep on during the sprint; off for the defense)
+      ApiDocs__Enabled: ${API_DOCS_ENABLED:-true}
+      TZ: UTC
+    # No depends_on mqtt: the ingestion service must reconnect to the broker on its
+    # own anyway, and the broker cannot start until its TLS certificate exists.
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"     # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      TLS_MODE: ${TLS_MODE:-acme}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/dist:/srv/web:ro
+      # Bind mount (not a named volume) so scripts/sync-mqtt-cert.sh can read the
+      # Let's Encrypt certificate and hand it to Mosquitto.
+      - ./volumes/caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+    logging: *logging
+
+volumes:
+  db-data:
+  mqtt-data:
+  caddy-config:

@@ -1,0 +1,55 @@
+# AQUAWISE reverse proxy (PRD §6.9): HTTPS for the web dashboard, REST API and SignalR.
+# DOMAIN, TLS_MODE and ACME_EMAIL come from .env through docker-compose.yml.
+
+{
+	email {$ACME_EMAIL:admin@example.invalid}
+	# Pin Let's Encrypt with an RSA key. Mosquitto re-uses this certificate, and the
+	# ESP32 firmware trusts only the ISRG roots (firmware/tools/gen_ca_header.sh).
+	# Without the pin Caddy may fall back to ZeroSSL, which the nodes would reject.
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	key_type rsa2048
+}
+
+# TLS_MODE=acme     -> certificate from Let's Encrypt (global options above)
+# TLS_MODE=internal -> Caddy's local CA, for the laptop fallback
+(tls_acme) {
+	header -X-Powered-By
+}
+
+(tls_internal) {
+	tls internal
+}
+
+{$DOMAIN} {
+	import tls_{$TLS_MODE}
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# REST API (§6.4)
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+
+	# SignalR hub (§6.5). reverse_proxy passes WebSocket upgrades through.
+	handle /hubs/* {
+		reverse_proxy api:8080
+	}
+
+	handle /health {
+		reverse_proxy api:8080
+	}
+
+	# Vue dashboard build output (web/dist). History-mode routes fall back to index.html.
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,0 +1,21 @@
+# AQUAWISE topic ACL (NFR-10). Reloaded on SIGHUP.
+# %u = the connecting username = the device code (e.g. NODE-01) = the client id.
+#
+# "pattern" lines apply to every user, so they must come before any "user" line.
+
+# --- Every node: its own topics only --------------------------------------
+pattern write aquawise/%u/telemetry
+pattern write aquawise/%u/heartbeat
+# status: "online" on connect and "offline" as the retained last-will
+pattern write aquawise/%u/status
+# config: retained telemetry interval / channel map pushed by the backend (§6.2, S)
+pattern read  aquawise/%u/config
+
+# --- Backend ingestion service (MQTTnet) ---------------------------------
+user aquawise-backend
+topic read  aquawise/#
+topic write aquawise/+/config
+
+# --- Read-only monitor (debugging, scripts/mqtt-acl-test.sh) ------------------
+user aquawise-monitor
+topic read aquawise/#

@@ -1,0 +1,59 @@
+using System.Text;
+using Npgsql;
+
+namespace Aquawise.Api.Data;
+
+// C# names are PascalCase. PostgreSQL labels and API JSON are UPPER_SNAKE
+// (PRD §7.1): FacilityManager <-> 'FACILITY_MANAGER'. UpperSnakeNameTranslator
+// maps them for Npgsql; JsonNamingPolicy.SnakeCaseUpper maps them for JSON.
+
+public enum UserRole { Admin, FacilityManager, Supervisor, Technician }
+
+public enum RecordStatus { Active, Inactive }
+
+public enum EquipmentType { Pump, Tank, PipeSection, Fixture, Other }
+
+public enum DeviceStatus { Online, Stale, Offline }
+
+public enum ChannelType { Flow, TankLevel, PumpCurrent, WaterContact }
+
+public enum ChannelHealth { Ok, Stale }
+
+/// <summary>Maps C# PascalCase enum members to PostgreSQL UPPER_SNAKE labels.</summary>
+public sealed class UpperSnakeNameTranslator : INpgsqlNameTranslator
+{
+    public static readonly UpperSnakeNameTranslator Instance = new();
+
+    public string TranslateTypeName(string clrName) => ToSnake(clrName).ToLowerInvariant();
+
+    public string TranslateMemberName(string clrName) => ToSnake(clrName).ToUpperInvariant();
+
+    internal static string ToSnake(string name)
+    {
+        var sb = new StringBuilder(name.Length + 8);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (i > 0 && char.IsUpper(c) && !char.IsUpper(name[i - 1])) sb.Append('_');
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+}
+
+public static class RoleNames
+{
+    public const string Admin = "ADMIN";
+    public const string FacilityManager = "FACILITY_MANAGER";
+    public const string Supervisor = "SUPERVISOR";
+    public const string Technician = "TECHNICIAN";
+
+    public static string Of(UserRole role) => role switch
+    {
+        UserRole.Admin => Admin,
+        UserRole.FacilityManager => FacilityManager,
+        UserRole.Supervisor => Supervisor,
+        UserRole.Technician => Technician,
+        _ => throw new ArgumentOutOfRangeException(nameof(role)),
+    };
+}

@@ -1,0 +1,22 @@
+# Local development: run PostgreSQL and Mosquitto in Docker, the API from your IDE.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db mqtt
+#   cd backend/Aquawise.Api && dotnet run          # uses appsettings.Development.json
+#
+# appsettings.Development.json expects the password "aquawise-dev" for both
+# PostgreSQL and the MQTT backend user, so on a dev laptop set in .env:
+#   POSTGRES_PASSWORD=aquawise-dev
+#   MQTT_BACKEND_PASSWORD=aquawise-dev
+# then run scripts/mqtt-init.sh. Mosquitto also needs a certificate for its 8883
+# listener: scripts/gen-dev-certs.sh localhost
+#
+# Ports are bound to 127.0.0.1 only. Never use this override on the VM.
+
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  mqtt:
+    ports:
+      - "127.0.0.1:1883:1883"

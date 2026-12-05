@@ -104,6 +104,17 @@ public class ReadingConverterTests
         Assert.Empty(result.Rejections);
     }
 
+    [Theory]
+    [InlineData(0.05, false)]
+    [InlineData(0.30, true)]   // at the 0.30 A default counts as running (PRD §4.1 / D2)
+    [InlineData(1.12, true)]
+    public void Pump_running_flag_uses_the_running_amps(decimal amps, bool running)
+    {
+        var result = Convert(5m, null, new RawChannelValue("P1", ValueKind.Amps, amps));
+        Assert.Equal(running, result.Readings.Single().PumpRunning);
+        Assert.Null(result.Readings.Single().FlowLpm);
+    }
+
     [Fact]
     public void Pump_current_above_5_A_is_rejected()
     {

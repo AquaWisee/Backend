@@ -103,7 +103,7 @@ public static class EquipmentEndpoints
         }).RequireAuthorization(Policies.Admin).WithSummary("Register equipment");
 
         g.MapPut("/{id:guid}", async (Guid id, EquipmentRequest req, AquawiseDbContext db, ICurrentUser cu,
-            CancellationToken ct) =>
+            Monitoring.MonitoringConfigCache monitoring, CancellationToken ct) =>
         {
             var e = await db.Equipment.SingleOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
             if (e is null) return ApiError.NotFound("Equipment").ToResult();
@@ -115,6 +115,7 @@ public static class EquipmentEndpoints
             if (!v.IsValid) return v.ToError().ToResult();
             Apply(e, req);
             await db.SaveChangesAsync(ct);
+            monitoring.Invalidate();   // names and pump running amps feed the rules engine
             return Results.Ok(await LoadDto(db, cu, id, ct));
         }).RequireAuthorization(Policies.Admin).WithSummary("Update equipment");
     }

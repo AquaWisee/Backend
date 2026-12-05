@@ -20,6 +20,13 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
     public DbSet<SensorReading> SensorReadings => Set<SensorReading>();
     public DbSet<IngestRejection> IngestRejections => Set<IngestRejection>();
     public DbSet<CalibrationFactor> CalibrationFactors => Set<CalibrationFactor>();
+    public DbSet<ConsumptionHourly> ConsumptionHourly => Set<ConsumptionHourly>();
+    public DbSet<ConsumptionDaily> ConsumptionDaily => Set<ConsumptionDaily>();
+    public DbSet<PumpRun> PumpRuns => Set<PumpRun>();
+    public DbSet<RuleState> RuleStates => Set<RuleState>();
+    public DbSet<MonitoringRule> MonitoringRules => Set<MonitoringRule>();
+    public DbSet<WaterRate> WaterRates => Set<WaterRate>();
+    public DbSet<Alert> Alerts => Set<Alert>();
     public DbSet<AuditLog> AuditLog => Set<AuditLog>();
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 
@@ -33,6 +40,12 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
         o.MapEnum<DeviceStatus>("device_status", nameTranslator: t);
         o.MapEnum<ChannelType>("channel_type", nameTranslator: t);
         o.MapEnum<ChannelHealth>("channel_health", nameTranslator: t);
+        o.MapEnum<TankState>("tank_state", nameTranslator: t);
+        o.MapEnum<PumpStatus>("pump_status", nameTranslator: t);
+        o.MapEnum<AlertType>("alert_type", nameTranslator: t);
+        o.MapEnum<AlertSeverity>("alert_severity", nameTranslator: t);
+        o.MapEnum<AlertStatus>("alert_status", nameTranslator: t);
+        o.MapEnum<RuleTarget>("rule_target", nameTranslator: t);
     }
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -86,6 +99,42 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
             e.Property(x => x.Value).HasColumnType("jsonb");
         });
 
+        // Day 2–3: roll-ups, pump runs, rules engine, alerts
+        b.Entity<ConsumptionHourly>(e =>
+        {
+            e.ToTable("consumption_hourly");
+            e.HasKey(x => new { x.ZoneId, x.BucketStart });
+        });
+        b.Entity<ConsumptionDaily>(e =>
+        {
+            e.ToTable("consumption_daily");
+            e.HasKey(x => new { x.ZoneId, x.BucketDate });
+        });
+        b.Entity<PumpRun>().HasOne<Equipment>().WithMany().HasForeignKey(x => x.EquipmentId);
+        b.Entity<RuleState>(e =>
+        {
+            e.HasKey(x => new { x.TargetType, x.TargetId, x.Rule });
+            e.Property(x => x.State).HasColumnType("jsonb");
+        });
+        b.Entity<MonitoringRule>(e =>
+        {
+            e.Property(x => x.Params).HasColumnType("jsonb");
+            e.HasIndex(x => new { x.TargetType, x.TargetId, x.Rule }).IsUnique();
+        });
+        b.Entity<WaterRate>().HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
+        b.Entity<Alert>(e =>
+        {
+            e.Property(x => x.Details).HasColumnType("jsonb");
+            e.Property(x => x.AlertNo).ValueGeneratedOnAdd();
+            e.HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
+            e.HasOne(x => x.Zone).WithMany().HasForeignKey(x => x.ZoneId);
+            e.HasOne(x => x.Equipment).WithMany().HasForeignKey(x => x.EquipmentId);
+            e.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId);
+            e.HasOne<SensorChannel>().WithMany().HasForeignKey(x => x.ChannelId);
+            e.HasOne(x => x.AcknowledgedByUser).WithMany().HasForeignKey(x => x.AcknowledgedBy);
+            e.HasOne(x => x.ClosedByUser).WithMany().HasForeignKey(x => x.ClosedBy);
+        });
+
         // bigint GENERATED ALWAYS AS IDENTITY: never sent on insert
         b.Entity<SensorReading>().Property(x => x.Id).UseIdentityAlwaysColumn();
         b.Entity<DeviceHeartbeat>().Property(x => x.Id).UseIdentityAlwaysColumn();
@@ -120,6 +169,11 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
             entry.Entity.CreatedAt = now;
         foreach (var entry in ChangeTracker.Entries<CalibrationFactor>().Where(e => e.State == EntityState.Added))
             entry.Entity.CreatedAt = now;
+        foreach (var entry in ChangeTracker.Entries<WaterRate>().Where(e => e.State == EntityState.Added))
+            entry.Entity.CreatedAt = now;
+        foreach (var entry in ChangeTracker.Entries<RuleState>()
+                     .Where(e => e.State is EntityState.Added or EntityState.Modified))
+            entry.Entity.UpdatedAt = now;
 
         AddAuditEntries(now);
         return await base.SaveChangesAsync(cancellationToken);

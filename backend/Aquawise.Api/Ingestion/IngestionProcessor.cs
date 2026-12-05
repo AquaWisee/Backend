@@ -1,6 +1,8 @@
 using System.Text;
 using Aquawise.Api.Common;
 using Aquawise.Api.Data;
+using Aquawise.Api.Monitoring;
+using Aquawise.Api.Realtime;
 using Microsoft.EntityFrameworkCore;
 
 namespace Aquawise.Api.Ingestion;
@@ -9,12 +11,28 @@ namespace Aquawise.Api.Ingestion;
 /// Handles one MQTT message: aquawise/{deviceCode}/{telemetry|heartbeat|status}.
 /// Every message is either stored or logged in ingest_rejections with a reason
 /// (FR-1.8, NFR-7). Never throws for bad input.
+///
+/// Stored readings then go through <see cref="TelemetryMonitor"/> (roll-ups, pump runs,
+/// rules) in the same transaction. Live events are sent only after it commits.
 /// </summary>
-public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService settings, ILogger<IngestionProcessor> logger)
+public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService settings, MonitoringLock gate,
+    MonitoringConfigCache configs, TelemetryMonitor monitor, RulesEngine rules, LiveEvents live,
+    ILogger<IngestionProcessor> logger)
 {
     private const int MaxStoredPayloadChars = 4000;
 
     public async Task ProcessAsync(string topic, ReadOnlyMemory<byte> payload, DateTimeOffset receivedAt,
+        CancellationToken ct)
+    {
+        // One message at a time against rule_states / pump_runs / device status, shared with the sweep.
+        using (await gate.AcquireAsync(ct))
+        {
+            await ProcessLockedAsync(topic, payload, receivedAt, ct);
+        }
+        await live.FlushAsync();
+    }
+
+    private async Task ProcessLockedAsync(string topic, ReadOnlyMemory<byte> payload, DateTimeOffset receivedAt,
         CancellationToken ct)
     {
         var parts = topic.Split('/');
@@ -60,7 +78,8 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
 
         var channels = device.Channels.ToDictionary(c => c.ChannelKey, c => new ChannelInfo(
             c.Id, c.ChannelKey, c.Type, c.ZoneId, c.EquipmentId, c.ActiveKFactor,
-            c.Equipment?.TankHeightCm, c.Equipment?.SensorOffsetCm, c.Equipment?.TankCapacityLiters));
+            c.Equipment?.TankHeightCm, c.Equipment?.SensorOffsetCm, c.Equipment?.TankCapacityLiters,
+            c.Equipment?.PumpRunningAmps));
 
         var result = ReadingConverter.Convert(msg, channels, await LimitsAsync(ct), receivedAt);
         if (result.MessageRejection is { } whole)
@@ -72,6 +91,7 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         var stored = new HashSet<Guid>();
+        var storedRows = new List<(ReadingRow, ChannelInfo)>();
         foreach (var r in result.Readings)
         {
             // NFR-6: a reading is never stored twice. A resent buffered message
@@ -84,9 +104,13 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
                         {r.RawValue}, {r.Value}, {r.FlowLpm}, {r.VolumeLiters}, {r.KFactorUsed})
                 ON CONFLICT (channel_id, device_ts) DO NOTHING
                 """, ct);
-            if (inserted == 1) stored.Add(r.ChannelId);
-            else AddRejection(device.DeviceCode, channels.Values.First(c => c.Id == r.ChannelId).Key, topic,
-                payload, "DUPLICATE_READING", receivedAt);
+            var info = channels.Values.First(c => c.Id == r.ChannelId);
+            if (inserted == 1)
+            {
+                stored.Add(r.ChannelId);
+                storedRows.Add((r, info));
+            }
+            else AddRejection(device.DeviceCode, info.Key, topic, payload, "DUPLICATE_READING", receivedAt);
         }
 
         foreach (var (key, why) in result.Rejections)
@@ -97,7 +121,10 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
             if (ch.LastReadingAt is null || msg.DeviceTs > ch.LastReadingAt) ch.LastReadingAt = msg.DeviceTs;
             ch.Health = ChannelHealth.Ok;
         }
-        MarkSeen(device, receivedAt);
+        await MarkSeenAsync(device, receivedAt, ct);
+
+        // FR-1.11 roll-ups, FR-4.7 pump runs, F3/F4 rules: only for readings stored just now (NFR-6).
+        await monitor.OnStoredAsync(device, storedRows, msg.IntervalS, receivedAt, ct);
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -117,6 +144,7 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
             return;
         }
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.DeviceHeartbeats.Add(new DeviceHeartbeat
         {
             DeviceId = device.Id,
@@ -131,8 +159,9 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
         device.IpAddress = hb.Ip ?? device.IpAddress;
         device.Rssi = hb.Rssi ?? device.Rssi;
         device.LastHeartbeatAt = receivedAt;
-        MarkSeen(device, receivedAt);
+        await MarkSeenAsync(device, receivedAt, ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         if (hb.Dropped is > 0)
             logger.LogWarning("{Device} reports {Dropped} telemetry messages dropped from its buffer",
@@ -144,30 +173,53 @@ public sealed class IngestionProcessor(AquawiseDbContext db, SettingsService set
         DateTimeOffset receivedAt, CancellationToken ct)
     {
         var text = Encoding.UTF8.GetString(payload.Span).Trim().ToLowerInvariant();
+        if (text is not ("online" or "offline"))
+        {
+            await RejectAsync(device.DeviceCode, null, topic, payload, "BAD_STATUS", receivedAt, ct);
+            return;
+        }
+
+        // A status change can raise or clear DEVICE_OFFLINE: device, rule state and alert commit together.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         switch (text)
         {
             case "online":
-                MarkSeen(device, receivedAt);
+                await MarkSeenAsync(device, receivedAt, ct);
                 break;
             case "offline":   // retained last-will: OFFLINE immediately (FR-1.12, O6)
                 if (device.Status != DeviceStatus.Offline)
                     logger.LogInformation("{Device} is OFFLINE (last-will)", device.DeviceCode);
-                device.Status = DeviceStatus.Offline;
+                await SetStatusAsync(device, DeviceStatus.Offline, receivedAt, ct);
                 break;
-            default:
-                await RejectAsync(device.DeviceCode, null, topic, payload, "BAD_STATUS", receivedAt, ct);
-                return;
         }
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     // ------------------------------------------------------------------ helpers
-    private void MarkSeen(Device device, DateTimeOffset at)
+    /// <summary>
+    /// Any message proves the node is alive. It is ONLINE, or STALE while one of its active
+    /// channels has no recent reading (the sweep marks channels STALE; a stored reading marks
+    /// its channel OK again).
+    /// </summary>
+    private async Task MarkSeenAsync(Device device, DateTimeOffset at, CancellationToken ct)
     {
-        if (device.Status != DeviceStatus.Online)
-            logger.LogInformation("{Device} is ONLINE", device.DeviceCode);
-        device.Status = DeviceStatus.Online;
         device.LastSeenAt = at;
+        var status = device.Channels.Any(c => c.Health == ChannelHealth.Stale) ? DeviceStatus.Stale : DeviceStatus.Online;
+        if (device.Status != DeviceStatus.Online && status == DeviceStatus.Online)
+            logger.LogInformation("{Device} is ONLINE", device.DeviceCode);
+        await SetStatusAsync(device, status, at, ct);
+    }
+
+    private async Task SetStatusAsync(Device device, DeviceStatus status, DateTimeOffset at, CancellationToken ct)
+    {
+        if (device.Status == status) return;
+        var from = device.Status;
+        device.Status = status;
+        live.ToFacility(device.FacilityId, LiveEventNames.DeviceStatusChanged,
+            new DeviceStatusChanged(device.Id, device.DeviceCode, device.FacilityId, status, from, device.LastSeenAt));
+        if (from == DeviceStatus.Offline || status == DeviceStatus.Offline)
+            await rules.OnDeviceStatusAsync(await configs.GetAsync(ct), device, at, ct);
     }
 
     private async Task<IngestLimits> LimitsAsync(CancellationToken ct)

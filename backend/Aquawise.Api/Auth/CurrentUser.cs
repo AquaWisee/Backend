@@ -39,4 +39,6 @@ public static class Policies
     public const string Admin = "admin";
     /// <summary>Web roles: Admin, Facility Manager, Supervisor (PRD §3.1).</summary>
     public const string WebStaff = "web-staff";
+    /// <summary>Facility Manager only: monitoring thresholds (FR-11.6, US-05).</summary>
+    public const string FacilityManager = "facility-manager";
 }

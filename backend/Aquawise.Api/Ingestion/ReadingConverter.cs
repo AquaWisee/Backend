@@ -4,7 +4,8 @@ namespace Aquawise.Api.Ingestion;
 
 /// <summary>What ingestion needs to know about one registered channel.</summary>
 public sealed record ChannelInfo(Guid Id, string Key, ChannelType Type, Guid? ZoneId, Guid? EquipmentId,
-    decimal? KFactor, decimal? TankHeightCm, decimal? SensorOffsetCm, decimal? TankCapacityLiters);
+    decimal? KFactor, decimal? TankHeightCm, decimal? SensorOffsetCm, decimal? TankCapacityLiters,
+    decimal? PumpRunningAmps = null);
 
 /// <summary>§4.1 limits; loaded from system_settings.</summary>
 public sealed record IngestLimits(
@@ -18,9 +19,10 @@ public sealed record IngestLimits(
     int MaxClockSkewS = 60,
     int MaxBacklogS = 86_400);
 
-/// <summary>A row for sensor_readings.</summary>
+/// <summary>A row for sensor_readings. PumpRunning is not stored: it is derived for pump runs and events.</summary>
 public sealed record ReadingRow(Guid ChannelId, Guid? ZoneId, Guid? EquipmentId, int Seq, DateTimeOffset DeviceTs,
-    decimal RawValue, decimal Value, decimal? FlowLpm, decimal? VolumeLiters, decimal? KFactorUsed);
+    decimal RawValue, decimal Value, decimal? FlowLpm, decimal? VolumeLiters, decimal? KFactorUsed,
+    bool? PumpRunning = null);
 
 public sealed record ConversionResult(IReadOnlyList<ReadingRow> Readings,
     IReadOnlyList<(string? ChannelKey, string Reason)> Rejections, string? MessageRejection);
@@ -31,7 +33,7 @@ public sealed record ConversionResult(IReadOnlyList<ReadingRow> Readings,
 /// <list type="bullet">
 /// <item>FLOW: liters = pulses / K; L/min = liters / interval_s × 60; below the minimum detectable flow both are 0</item>
 /// <item>TANK_LEVEL: level % from tank height and sensor offset, clamped 0–100; volume = capacity × level</item>
-/// <item>PUMP_CURRENT: amps as sent</item>
+/// <item>PUMP_CURRENT: amps as sent; running at or above the pump's running amps (default 0.30 A)</item>
 /// <item>WATER_CONTACT: 1 wet, 0 dry</item>
 /// </list>
 /// </summary>
@@ -67,14 +69,14 @@ public static class ReadingConverter
             {
                 ChannelType.Flow => Flow(ch, raw.Value, msg.IntervalS, limits),
                 ChannelType.TankLevel => Tank(ch, raw.Value, limits),
-                ChannelType.PumpCurrent => Pump(raw.Value, limits),
+                ChannelType.PumpCurrent => Pump(ch, raw.Value, limits),
                 ChannelType.WaterContact => (new Partial(raw.Value, raw.Value, null, null, null), null),
                 _ => (null, "UNSUPPORTED_CHANNEL"),
             };
 
             if (reason is not null) { rejections.Add((raw.ChannelKey, reason)); continue; }
             readings.Add(new ReadingRow(ch.Id, ch.ZoneId, ch.EquipmentId, seq, msg.DeviceTs,
-                row!.Raw, row.Value, row.FlowLpm, row.VolumeLiters, row.KFactor));
+                row!.Raw, row.Value, row.FlowLpm, row.VolumeLiters, row.KFactor, row.PumpRunning));
         }
 
         return new ConversionResult(readings, rejections, null);
@@ -82,7 +84,11 @@ public static class ReadingConverter
         ConversionResult Reject(string reason) => new([], [], reason);
     }
 
-    private sealed record Partial(decimal Raw, decimal Value, decimal? FlowLpm, decimal? VolumeLiters, decimal? KFactor);
+    private sealed record Partial(decimal Raw, decimal Value, decimal? FlowLpm, decimal? VolumeLiters, decimal? KFactor,
+        bool? PumpRunning = null);
+
+    /// <summary>PRD §4.1 / D2: the ACS712 reads about 0.30 A or more while the rig pump runs.</summary>
+    public const decimal DefaultPumpRunningAmps = 0.30m;
 
     private static ValueKind ExpectedKind(ChannelType t) => t switch
     {
@@ -117,10 +123,11 @@ public static class ReadingConverter
         return (new Partial(cm, Round(level, 3), null, Round(volume, 2), null), null);
     }
 
-    private static (Partial?, string?) Pump(decimal amps, IngestLimits l) =>
+    private static (Partial?, string?) Pump(ChannelInfo ch, decimal amps, IngestLimits l) =>
         amps < l.MinCurrentA || amps > l.MaxCurrentA
             ? (null, "OUT_OF_RANGE")
-            : (new Partial(amps, Round(amps, 3), null, null, null), null);
+            : (new Partial(amps, Round(amps, 3), null, null, null,
+                Round(amps, 3) >= (ch.PumpRunningAmps is > 0 ? ch.PumpRunningAmps.Value : DefaultPumpRunningAmps)), null);
 
     private static decimal Round(decimal v, int digits) => Math.Round(v, digits, MidpointRounding.AwayFromZero);
 }

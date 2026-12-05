@@ -198,6 +198,116 @@ public class IngestRejection
     public DateTimeOffset ReceivedAt { get; set; }
 }
 
+// ---------------------------------------------------------------- roll-ups (FR-1.11)
+/// <summary>One UTC hour of a zone's flow. Written only by RollupWriter (upsert).</summary>
+public class ConsumptionHourly
+{
+    public Guid ZoneId { get; set; }
+    public DateTimeOffset BucketStart { get; set; }
+    public decimal Liters { get; set; }
+    public decimal MaxFlowLpm { get; set; }
+    public int FlowSeconds { get; set; }
+}
+
+/// <summary>One facility-local day of a zone's flow (REVIEW R17).</summary>
+public class ConsumptionDaily
+{
+    public Guid ZoneId { get; set; }
+    public DateOnly BucketDate { get; set; }
+    public decimal Liters { get; set; }
+    public decimal MaxFlowLpm { get; set; }
+    public int FlowSeconds { get; set; }
+}
+
+/// <summary>A pump start → stop (FR-4.7). StoppedAt null = running now.</summary>
+public class PumpRun
+{
+    public Guid Id { get; set; }
+    public Guid EquipmentId { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? StoppedAt { get; set; }
+    public int? DurationS { get; set; }
+    public decimal? AvgAmps { get; set; }
+}
+
+// ---------------------------------------------------------------- monitoring (F3, FR-11.6)
+/// <summary>Rules engine memory per target and rule (PRD §6.3), e.g. flow_started_at.</summary>
+public class RuleState
+{
+    public RuleTarget TargetType { get; set; }
+    public Guid TargetId { get; set; }
+    public AlertType Rule { get; set; }
+    public string State { get; set; } = "{}";   // jsonb
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class MonitoringRule : IAudited, ITimestamped
+{
+    public Guid Id { get; set; }
+    public RuleTarget TargetType { get; set; }
+    public Guid TargetId { get; set; }
+    public AlertType Rule { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string Params { get; set; } = "{}";  // jsonb, snake_case keys
+    public AlertSeverity Severity { get; set; }
+    public Guid? UpdatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class WaterRate : IAudited
+{
+    public Guid Id { get; set; }
+    public Guid FacilityId { get; set; }
+    public decimal RatePerM3 { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public string? Note { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// ---------------------------------------------------------------- alerts (F5)
+/// <summary>
+/// Raised and refreshed by AlertService with raw SQL (one upsert on ux_alerts_one_open);
+/// people change it through EF (acknowledge, dismiss, resolve), which the audit log records.
+/// </summary>
+public class Alert : IAudited, ITimestamped
+{
+    public Guid Id { get; set; }
+    public string AlertNo { get; set; } = "";
+    public Guid FacilityId { get; set; }
+    public AlertType Type { get; set; }
+    public AlertSeverity Severity { get; set; }
+    public AlertStatus Status { get; set; } = AlertStatus.Open;
+    public Guid? ZoneId { get; set; }
+    public Guid? EquipmentId { get; set; }
+    public Guid? DeviceId { get; set; }
+    public Guid? ChannelId { get; set; }
+    public string Title { get; set; } = "";
+    public string Details { get; set; } = "{}";   // jsonb
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public int OccurrenceCount { get; set; } = 1;
+    public decimal? LitersDuringAlert { get; set; }
+    public Guid? AcknowledgedBy { get; set; }
+    public DateTimeOffset? AcknowledgedAt { get; set; }
+    public Guid? ClosedBy { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
+    public string? CloseReason { get; set; }
+    public Guid? WorkOrderId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public Zone? Zone { get; set; }
+    public Equipment? Equipment { get; set; }
+    public Device? Device { get; set; }
+    public User? AcknowledgedByUser { get; set; }
+    public User? ClosedByUser { get; set; }
+
+    public static readonly AlertStatus[] OpenStatuses =
+        [AlertStatus.Open, AlertStatus.Acknowledged, AlertStatus.InMaintenance];
+}
+
 // ---------------------------------------------------------------- calibration
 public class CalibrationFactor
 {

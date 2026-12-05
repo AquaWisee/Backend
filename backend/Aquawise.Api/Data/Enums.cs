@@ -19,6 +19,23 @@ public enum ChannelType { Flow, TankLevel, PumpCurrent, WaterContact }
 
 public enum ChannelHealth { Ok, Stale }
 
+public enum TankState { Normal, Low, Critical }
+
+public enum PumpStatus { Running, Stopped, Unknown }
+
+// Declaration order matters: PostgreSQL orders enum values as declared (GREATEST, ORDER BY).
+public enum AlertType
+{
+    ContinuousFlow, AfterHoursFlow, HighConsumption, LowTank, CriticalTank,
+    PumpLongRun, PumpShortCycling, WaterDetected, DeviceOffline,
+}
+
+public enum AlertSeverity { Low, Medium, High }
+
+public enum AlertStatus { Open, Acknowledged, InMaintenance, Resolved, Dismissed }
+
+public enum RuleTarget { Zone, Equipment, Device }
+
 /// <summary>Maps C# PascalCase enum members to PostgreSQL UPPER_SNAKE labels.</summary>
 public sealed class UpperSnakeNameTranslator : INpgsqlNameTranslator
 {
@@ -39,6 +56,13 @@ public sealed class UpperSnakeNameTranslator : INpgsqlNameTranslator
         }
         return sb.ToString();
     }
+}
+
+public static class PgLabel
+{
+    /// <summary>The PostgreSQL label of an enum value, for raw SQL: AlertType.ContinuousFlow → "CONTINUOUS_FLOW".</summary>
+    public static string Of<T>(T value) where T : struct, Enum =>
+        UpperSnakeNameTranslator.Instance.TranslateMemberName(value.ToString());
 }
 
 public static class RoleNames

@@ -1,14 +1,19 @@
 // AQUAWISE API: ASP.NET Core backend (PRD §6.1).
 // Day 1: SQL migrations, auth (JWT + refresh tokens), F11 CRUD APIs, MQTT ingestion.
+// Day 2: roll-ups, device status sweep, SignalR live events, readings and dashboard APIs.
+// Day 3: rules engine, alert de-duplication, alert and threshold APIs.
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Aquawise.Api.Alerts;
 using Aquawise.Api.Auth;
 using Aquawise.Api.Common;
 using Aquawise.Api.Data;
 using Aquawise.Api.Endpoints;
 using Aquawise.Api.Ingestion;
+using Aquawise.Api.Monitoring;
+using Aquawise.Api.Realtime;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -46,7 +51,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     o.TokenValidationParameters = new TokenService(jwt).ValidationParameters();
     o.Events = new JwtBearerEvents
     {
-        // Browsers can't set headers on WebSockets: SignalR (Day 2) sends ?access_token= on /hubs.
+        // Browsers can't set headers on WebSockets: SignalR sends ?access_token= on /hubs.
         OnMessageReceived = ctx =>
         {
             var token = ctx.Request.Query["access_token"];
@@ -59,6 +64,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Admin, p => p.RequireRole(RoleNames.Admin))
     .AddPolicy(Policies.WebStaff, p => p.RequireRole(RoleNames.Admin, RoleNames.FacilityManager, RoleNames.Supervisor))
+    .AddPolicy(Policies.FacilityManager, p => p.RequireRole(RoleNames.FacilityManager))
     // Every endpoint needs a signed-in user unless it opts out with AllowAnonymous.
     .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser().Build());
@@ -98,6 +104,18 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer<BearerSecurityTransfor
 builder.Services.AddSingleton<IngestionStatus>();
 builder.Services.AddScoped<IngestionProcessor>();
 builder.Services.AddHostedService<MqttIngestionService>();
+builder.Services.AddScoped<RollupWriter>();
+
+// ---------------------------------------------------------------- monitoring, alerts, live updates (F2–F5)
+builder.Services.AddSingleton<MonitoringLock>();
+builder.Services.AddSingleton<MonitoringConfigCache>();
+builder.Services.AddScoped<TelemetryMonitor>();
+builder.Services.AddScoped<RulesEngine>();
+builder.Services.AddScoped<AlertService>();
+builder.Services.AddScoped<LiveEvents>();
+builder.Services.AddHostedService<MonitoringSweepService>();
+builder.Services.AddSignalR().AddJsonProtocol(o =>
+    o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper)));
 
 var app = builder.Build();
 
@@ -149,6 +167,12 @@ api.MapUserEndpoints();
 api.MapFacilityEndpoints();
 api.MapEquipmentEndpoints();
 api.MapDeviceEndpoints();
+api.MapReadingEndpoints();
+api.MapDashboardEndpoints();
+api.MapAlertEndpoints();
+api.MapRuleEndpoints();
+
+app.MapHub<LiveHub>("/hubs/live");
 
 app.Run();
 

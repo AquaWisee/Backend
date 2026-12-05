@@ -117,7 +117,8 @@ public static class Facilities
             return z is null ? ApiError.NotFound("Zone").ToResult() : Results.Ok(ToZoneDto(z));
         }).WithSummary("Get a zone");
 
-        zonesById.MapPut("/{id:guid}", async (Guid id, ZoneRequest req, AquawiseDbContext db, CancellationToken ct) =>
+        zonesById.MapPut("/{id:guid}", async (Guid id, ZoneRequest req, AquawiseDbContext db,
+            Monitoring.MonitoringConfigCache monitoring, CancellationToken ct) =>
         {
             var z = await db.Zones.SingleOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
             if (z is null) return ApiError.NotFound("Zone").ToResult();
@@ -125,6 +126,7 @@ public static class Facilities
             if (!v.IsValid) return v.ToError().ToResult();
             ApplyZone(z, req, start, end);
             await db.SaveChangesAsync(ct);
+            monitoring.Invalidate();   // quiet hours / daily limit feed the rules engine
             return Results.Ok(ToZoneDto(z));
         }).RequireAuthorization(Policies.Admin).WithSummary("Update a zone");
     }
@@ -162,7 +164,7 @@ public static class Facilities
         return (v, start, end);
     }
 
-    private static TimeOnly? ParseTime(Validator v, string field, string? value)
+    internal static TimeOnly? ParseTime(Validator v, string field, string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         if (TimeOnly.TryParseExact(value.Trim(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture,

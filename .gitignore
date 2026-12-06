@@ -7,10 +7,13 @@ mqtt/certs/*
 
 # Runtime data
 volumes/
+secrets/
+*firebase*.json
 
 # .NET
 backend/**/bin/
 backend/**/obj/
+backend/**/App_Data/
 *.user
 .vs/
 

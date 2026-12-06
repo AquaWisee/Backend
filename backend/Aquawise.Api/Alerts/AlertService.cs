@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Aquawise.Api.Data;
+using Aquawise.Api.Notifications;
 using Aquawise.Api.Realtime;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,7 +18,8 @@ public sealed record AlertSignal(Guid FacilityId, AlertType Type, AlertSeverity 
 /// Runs inside the caller's transaction; events go out through <see cref="LiveEvents"/>
 /// after the caller commits.
 /// </summary>
-public sealed class AlertService(AquawiseDbContext db, LiveEvents live, ILogger<AlertService> logger)
+public sealed class AlertService(AquawiseDbContext db, LiveEvents live, NotificationService notifications,
+    ILogger<AlertService> logger)
 {
     private const string OpenTarget = """
         (type, COALESCE(zone_id,      '00000000-0000-0000-0000-000000000000'::uuid),
@@ -86,6 +88,14 @@ public sealed class AlertService(AquawiseDbContext db, LiveEvents live, ILogger<
         await UpdateLitersAsync(row.Id, s.Type, ct);
         logger.LogInformation("{Type} alert {Action} ({Title})", s.Type, row.Inserted ? "raised" : "repeated", s.Title);
         await PublishAsync(row.Id, row.Inserted ? LiveEventNames.AlertRaised : LiveEventNames.AlertUpdated, ct);
+
+        // Contract §6: a new HIGH alert reaches managers and supervisors even when the dashboard is closed.
+        if (row.Inserted && s.Severity == AlertSeverity.High)
+        {
+            var staff = await notifications.StaffAsync(s.FacilityId, [UserRole.FacilityManager, UserRole.Supervisor], ct);
+            notifications.Notify(staff, NotificationTypes.AlertRaised, s.Title,
+                "Severity HIGH. Open the alert to acknowledge it or create a work order.", alertId: row.Id);
+        }
     }
 
     /// <summary>The episode that fired is still going: refresh last_seen_at (and liters). Never opens an alert.</summary>

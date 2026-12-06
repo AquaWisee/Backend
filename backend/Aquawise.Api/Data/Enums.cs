@@ -36,6 +36,31 @@ public enum AlertStatus { Open, Acknowledged, InMaintenance, Resolved, Dismissed
 
 public enum RuleTarget { Zone, Equipment, Device }
 
+public enum WorkOrderType { LeakInspection, EquipmentProblem, TankIssue, PumpIssue, SensorIssue, Other }
+
+public enum WorkOrderPriority { Low, Medium, High }
+
+public enum WorkOrderStatus { Reported, Assigned, Inspecting, Repairing, ForVerification, Completed, Cancelled }
+
+public enum WorkOrderEventType
+{
+    Created, Assigned, Reassigned, StatusChanged, UpdateAdded, Submitted, Verified, Returned, Cancelled,
+}
+
+public enum FlowCondition { Low, Medium, High }
+
+public enum TrialStatus { Running, Completed, Discarded }
+
+public enum TestResult { Pass, Fail }
+
+public enum ReportType { WaterConsumption, SuspectedLeak, TankLevel, SensorAccuracy, EstimatedCost, Maintenance }
+
+public enum ReportFormat { Pdf, Csv }
+
+public enum MediaKind { WorkOrderPhoto, ReportFile, QrSheet, AiSummaryPdf }
+
+public enum DevicePlatform { Android, Ios, Web }
+
 /// <summary>Maps C# PascalCase enum members to PostgreSQL UPPER_SNAKE labels.</summary>
 public sealed class UpperSnakeNameTranslator : INpgsqlNameTranslator
 {

@@ -49,6 +49,10 @@ public sealed record NoteRequest(string? Note);
 
 public sealed record CancelRequest(string? Reason);
 
+/// <summary>Supervisor edits an open work order. Omitted (null) fields stay as they are.</summary>
+public sealed record UpdateWorkOrderRequest(string? Title, WorkOrderPriority? Priority, string? Instructions,
+    DateOnly? TargetDate);
+
 public static class WorkOrderProjections
 {
     public static readonly Expression<Func<WorkOrder, WorkOrderSummary>> ToSummary = w => new WorkOrderSummary(

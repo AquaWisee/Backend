@@ -10,6 +10,8 @@ public class NamingTests
     [InlineData("PipeSection", "PIPE_SECTION")]
     [InlineData("Ok", "OK")]
     [InlineData("Admin", "ADMIN")]
+    [InlineData("ForVerification", "FOR_VERIFICATION")]
+    [InlineData("AiSummaryPdf", "AI_SUMMARY_PDF")]
     public void Enum_members_map_to_the_database_labels(string clr, string db) =>
         Assert.Equal(db, UpperSnakeNameTranslator.Instance.TranslateMemberName(clr));
 
@@ -17,7 +19,7 @@ public class NamingTests
     public void Every_embedded_migration_has_a_unique_numeric_version()
     {
         var migrations = SqlMigrator.LoadEmbedded();
-        Assert.Equal(["0001", "0002"], migrations.Select(m => m.Version).ToArray());
+        Assert.Equal(["0001", "0002", "0003"], migrations.Select(m => m.Version).ToArray());
         Assert.All(migrations, m => Assert.DoesNotContain("COMMIT;", m.Sql));   // the migrator owns the transaction
     }
 }

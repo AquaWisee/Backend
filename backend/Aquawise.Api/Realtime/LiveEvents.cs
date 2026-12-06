@@ -1,4 +1,5 @@
 using Aquawise.Api.Data;
+using Aquawise.Api.Notifications;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Aquawise.Api.Realtime;
@@ -14,6 +15,11 @@ public static class LiveEventNames
     public const string AlertRaised = "alert.raised";
     public const string AlertUpdated = "alert.updated";
     public const string AlertClosed = "alert.closed";
+    public const string WorkOrderCreated = "workOrder.created";
+    public const string WorkOrderStatusChanged = "workOrder.statusChanged";
+    public const string WorkOrderAssigned = "workOrder.assigned";
+    public const string WorkOrderReturned = "workOrder.returned";
+    public const string NotificationCreated = "notification.created";
 }
 
 public sealed record ZoneFlowChanged(Guid ZoneId, Guid FacilityId, decimal FlowLpm, decimal TodayLiters,
@@ -31,11 +37,13 @@ public sealed record DeviceStatusChanged(Guid DeviceId, string DeviceCode, Guid 
 /// <summary>
 /// Collects live events during a unit of work and sends them only after it commits
 /// (<see cref="FlushAsync"/>), so a client never sees a reading or alert that was rolled
-/// back. Scoped: one buffer per MQTT message, sweep tick or HTTP request.
+/// back. Scoped: one buffer per MQTT message, sweep tick or HTTP request. FCM pushes
+/// wait in the same buffer for the same reason.
 /// </summary>
-public sealed class LiveEvents(IHubContext<LiveHub> hub, ILogger<LiveEvents> logger)
+public sealed class LiveEvents(IHubContext<LiveHub> hub, PushQueue pushes, ILogger<LiveEvents> logger)
 {
     private readonly List<(string Group, string Name, object Payload)> _pending = [];
+    private readonly List<Guid> _pushes = [];
 
     public void ToFacility(Guid facilityId, string name, object payload) =>
         _pending.Add((LiveHub.FacilityGroup(facilityId), name, payload));
@@ -43,10 +51,19 @@ public sealed class LiveEvents(IHubContext<LiveHub> hub, ILogger<LiveEvents> log
     public void ToUser(Guid userId, string name, object payload) =>
         _pending.Add((LiveHub.UserGroup(userId), name, payload));
 
-    public void Clear() => _pending.Clear();
+    /// <summary>Queues an FCM push of a saved notification (sent after commit).</summary>
+    public void Push(Guid notificationId) => _pushes.Add(notificationId);
+
+    public void Clear()
+    {
+        _pending.Clear();
+        _pushes.Clear();
+    }
 
     public async Task FlushAsync()
     {
+        foreach (var id in _pushes) pushes.Enqueue(id);
+        _pushes.Clear();
         if (_pending.Count == 0) return;
         var batch = _pending.ToArray();
         _pending.Clear();

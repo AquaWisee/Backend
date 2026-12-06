@@ -27,6 +27,15 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
     public DbSet<MonitoringRule> MonitoringRules => Set<MonitoringRule>();
     public DbSet<WaterRate> WaterRates => Set<WaterRate>();
     public DbSet<Alert> Alerts => Set<Alert>();
+    public DbSet<CalibrationTrial> CalibrationTrials => Set<CalibrationTrial>();
+    public DbSet<AccuracyTest> AccuracyTests => Set<AccuracyTest>();
+    public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+    public DbSet<WorkOrderEvent> WorkOrderEvents => Set<WorkOrderEvent>();
+    public DbSet<WorkOrderUpdate> WorkOrderUpdates => Set<WorkOrderUpdate>();
+    public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
+    public DbSet<Report> Reports => Set<Report>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<DeviceToken> DeviceTokens => Set<DeviceToken>();
     public DbSet<AuditLog> AuditLog => Set<AuditLog>();
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 
@@ -46,6 +55,17 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
         o.MapEnum<AlertSeverity>("alert_severity", nameTranslator: t);
         o.MapEnum<AlertStatus>("alert_status", nameTranslator: t);
         o.MapEnum<RuleTarget>("rule_target", nameTranslator: t);
+        o.MapEnum<WorkOrderType>("work_order_type", nameTranslator: t);
+        o.MapEnum<WorkOrderPriority>("work_order_priority", nameTranslator: t);
+        o.MapEnum<WorkOrderStatus>("work_order_status", nameTranslator: t);
+        o.MapEnum<WorkOrderEventType>("work_order_event_type", nameTranslator: t);
+        o.MapEnum<FlowCondition>("flow_condition", nameTranslator: t);
+        o.MapEnum<TrialStatus>("trial_status", nameTranslator: t);
+        o.MapEnum<TestResult>("test_result", nameTranslator: t);
+        o.MapEnum<ReportType>("report_type", nameTranslator: t);
+        o.MapEnum<ReportFormat>("report_format", nameTranslator: t);
+        o.MapEnum<MediaKind>("media_kind", nameTranslator: t);
+        o.MapEnum<DevicePlatform>("device_platform", nameTranslator: t);
     }
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -133,13 +153,69 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
             e.HasOne<SensorChannel>().WithMany().HasForeignKey(x => x.ChannelId);
             e.HasOne(x => x.AcknowledgedByUser).WithMany().HasForeignKey(x => x.AcknowledgedBy);
             e.HasOne(x => x.ClosedByUser).WithMany().HasForeignKey(x => x.ClosedBy);
+            e.HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId);
         });
+
+        // Day 4–5: calibration, work orders, media, reports, notifications
+        b.Entity<CalibrationTrial>(e =>
+        {
+            e.HasOne<SensorChannel>().WithMany().HasForeignKey(x => x.ChannelId);
+            e.HasOne(x => x.Tester).WithMany().HasForeignKey(x => x.TesterUserId);
+        });
+        b.Entity<AccuracyTest>(e =>
+        {
+            e.HasOne<SensorChannel>().WithMany().HasForeignKey(x => x.ChannelId);
+            e.HasOne(x => x.Tester).WithMany().HasForeignKey(x => x.TestedBy);
+            // GENERATED ALWAYS AS (...) STORED: read back, never written (REVIEW R21)
+            e.Property(x => x.ErrorAbs).HasComputedColumnSql("sensor_value - actual_value", stored: true);
+            e.Property(x => x.ErrorPct).HasComputedColumnSql("round((sensor_value - actual_value) / actual_value * 100, 2)", stored: true);
+        });
+        b.Entity<WorkOrder>(e =>
+        {
+            e.Property(x => x.WoNo).ValueGeneratedOnAdd();
+            e.HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
+            e.HasOne(x => x.Zone).WithMany().HasForeignKey(x => x.ZoneId);
+            e.HasOne(x => x.Equipment).WithMany().HasForeignKey(x => x.EquipmentId);
+            e.HasOne(x => x.Alert).WithMany().HasForeignKey(x => x.AlertId);
+            e.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedBy);
+            e.HasOne(x => x.AssignedToUser).WithMany().HasForeignKey(x => x.AssignedTo);
+            e.HasOne(x => x.VerifiedByUser).WithMany().HasForeignKey(x => x.VerifiedBy);
+        });
+        b.Entity<WorkOrderEvent>(e =>
+        {
+            e.HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId);
+            e.HasOne(x => x.Actor).WithMany().HasForeignKey(x => x.ActorUserId);
+        });
+        b.Entity<WorkOrderUpdate>(e =>
+        {
+            e.HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId);
+            e.HasOne(x => x.Technician).WithMany().HasForeignKey(x => x.TechnicianId);
+            e.HasOne(x => x.ConfirmedZone).WithMany().HasForeignKey(x => x.ConfirmedZoneId);
+            e.HasOne(x => x.ConfirmedEquipment).WithMany().HasForeignKey(x => x.ConfirmedEquipmentId);
+            e.HasMany(x => x.Photos).WithOne().HasForeignKey(x => x.WorkOrderUpdateId);
+        });
+        b.Entity<MediaFile>().HasOne<User>().WithMany().HasForeignKey(x => x.UploadedBy);
+        b.Entity<Report>(e =>
+        {
+            e.HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
+            e.HasOne(x => x.File).WithMany().HasForeignKey(x => x.FileId);
+            e.HasOne(x => x.RequestedByUser).WithMany().HasForeignKey(x => x.RequestedBy);
+        });
+        b.Entity<Notification>(e =>
+        {
+            e.Property(x => x.Payload).HasColumnType("jsonb");
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientUserId);
+            e.HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId);
+            e.HasOne<Alert>().WithMany().HasForeignKey(x => x.AlertId);
+        });
+        b.Entity<DeviceToken>().HasOne<User>().WithMany().HasForeignKey(x => x.UserId);
 
         // bigint GENERATED ALWAYS AS IDENTITY: never sent on insert
         b.Entity<SensorReading>().Property(x => x.Id).UseIdentityAlwaysColumn();
         b.Entity<DeviceHeartbeat>().Property(x => x.Id).UseIdentityAlwaysColumn();
         b.Entity<IngestRejection>().Property(x => x.Id).UseIdentityAlwaysColumn();
         b.Entity<AuditLog>().Property(x => x.Id).UseIdentityAlwaysColumn();
+        b.Entity<WorkOrderEvent>().Property(x => x.Id).UseIdentityAlwaysColumn();
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -170,6 +246,9 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
         foreach (var entry in ChangeTracker.Entries<CalibrationFactor>().Where(e => e.State == EntityState.Added))
             entry.Entity.CreatedAt = now;
         foreach (var entry in ChangeTracker.Entries<WaterRate>().Where(e => e.State == EntityState.Added))
+            entry.Entity.CreatedAt = now;
+        foreach (var entry in ChangeTracker.Entries<ICreated>()
+                     .Where(e => e.State == EntityState.Added && e.Entity.CreatedAt == default))
             entry.Entity.CreatedAt = now;
         foreach (var entry in ChangeTracker.Entries<RuleState>()
                      .Where(e => e.State is EntityState.Added or EntityState.Modified))

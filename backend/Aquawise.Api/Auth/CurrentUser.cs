@@ -41,4 +41,10 @@ public static class Policies
     public const string WebStaff = "web-staff";
     /// <summary>Facility Manager only: monitoring thresholds (FR-11.6, US-05).</summary>
     public const string FacilityManager = "facility-manager";
+    /// <summary>Supervisor only: create, assign, verify, return and cancel work orders (FR-6.x).</summary>
+    public const string Supervisor = "supervisor";
+    /// <summary>Technician only: their assigned work orders (F7).</summary>
+    public const string Technician = "technician";
+    /// <summary>Admin runs calibration and accuracy tests; the Facility Manager views them (FR-8.7).</summary>
+    public const string CalibrationView = "calibration-view";
 }

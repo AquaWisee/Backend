@@ -468,6 +468,24 @@ public class Report : ICreated
     public User RequestedByUser { get; set; } = null!;
 }
 
+/// <summary>F10 AI-assisted summary: the digest it was written from is kept with it (FR-10.3).</summary>
+public class AiSummary : ICreated
+{
+    public Guid Id { get; set; }
+    public Guid FacilityId { get; set; }
+    public DateOnly PeriodFrom { get; set; }
+    public DateOnly PeriodTo { get; set; }
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string Digest { get; set; } = "{}";    // jsonb
+    public string Summary { get; set; } = "{}";   // jsonb
+    public Guid RequestedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public int? TokensUsed { get; set; }
+
+    public User RequestedByUser { get; set; } = null!;
+}
+
 public class Notification : ICreated
 {
     public Guid Id { get; set; }

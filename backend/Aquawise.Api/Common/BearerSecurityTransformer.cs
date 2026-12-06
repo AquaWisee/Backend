@@ -41,4 +41,8 @@ internal sealed class BearerSecurityTransformer : IOpenApiDocumentTransformer
 public static class RateLimits
 {
     public const string Login = "login";
+    /// <summary>Photo uploads, per user.</summary>
+    public const string Uploads = "uploads";
+    /// <summary>Report and AI summary generation, per user.</summary>
+    public const string Heavy = "heavy";
 }

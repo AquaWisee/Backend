@@ -34,6 +34,7 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
     public DbSet<WorkOrderUpdate> WorkOrderUpdates => Set<WorkOrderUpdate>();
     public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
     public DbSet<Report> Reports => Set<Report>();
+    public DbSet<AiSummary> AiSummaries => Set<AiSummary>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<DeviceToken> DeviceTokens => Set<DeviceToken>();
     public DbSet<AuditLog> AuditLog => Set<AuditLog>();
@@ -199,6 +200,13 @@ public class AquawiseDbContext(DbContextOptions<AquawiseDbContext> options, ICur
         {
             e.HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
             e.HasOne(x => x.File).WithMany().HasForeignKey(x => x.FileId);
+            e.HasOne(x => x.RequestedByUser).WithMany().HasForeignKey(x => x.RequestedBy);
+        });
+        b.Entity<AiSummary>(e =>
+        {
+            e.Property(x => x.Digest).HasColumnType("jsonb");
+            e.Property(x => x.Summary).HasColumnType("jsonb");
+            e.HasOne<Facility>().WithMany().HasForeignKey(x => x.FacilityId);
             e.HasOne(x => x.RequestedByUser).WithMany().HasForeignKey(x => x.RequestedBy);
         });
         b.Entity<Notification>(e =>

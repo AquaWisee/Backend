@@ -90,6 +90,11 @@ public static class WorkOrderEndpoints
           .WithTags("Work orders").RequireAuthorization(Policies.Supervisor)
           .WithSummary("Create a work order from an alert (zone, equipment and priority copied from the alert)");
 
+        g.MapPut("/{id:guid}", async (Guid id, UpdateWorkOrderRequest req, WorkOrderService svc, CancellationToken ct) =>
+            ToResult(await svc.UpdateAsync(id, req, ct)))
+          .RequireAuthorization(Policies.Supervisor)
+          .WithSummary("Edit title, priority, instructions or target date of an open work order");
+
         g.MapPost("/{id:guid}/assign", async (Guid id, AssignRequest req, WorkOrderService svc, CancellationToken ct) =>
             ToResult(await svc.AssignAsync(id, req, ct)))
           .RequireAuthorization(Policies.Supervisor).WithSummary("Assign or reassign to an active technician");
@@ -119,6 +124,7 @@ public static class WorkOrderEndpoints
                 : result.Error!.ToResult();
         }).RequireAuthorization(Policies.Technician)
           .WithMetadata(new RequestSizeLimitAttribute(26 * 1024 * 1024))   // 5 photos × 5 MB + text
+          .RequireRateLimiting(RateLimits.Uploads)
           .WithSummary("Record findings with up to 5 photos (multipart/form-data, Idempotency-Key header)");
 
         g.MapPost("/{id:guid}/submit", async (Guid id, NoteRequest? req, WorkOrderService svc, CancellationToken ct) =>

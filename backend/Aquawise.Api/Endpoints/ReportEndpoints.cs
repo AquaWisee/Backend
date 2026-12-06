@@ -81,7 +81,8 @@ public static class ReportEndpoints
 
             var dto = (await ToDtosAsync(db.Reports.Where(r => r.Id == reportId), storage, settings, ct)).Single();
             return Results.Created($"/api/reports/{reportId}", dto);
-        }).WithSummary("Generate a report (PDF or CSV) for a facility and period of local dates");
+        }).RequireRateLimiting(RateLimits.Heavy)
+          .WithSummary("Generate a report (PDF or CSV) for a facility and period of local dates");
 
         g.MapGet("/", async ([AsParameters] ListQuery q, Guid? facilityId, string? type, AquawiseDbContext db,
             ICurrentUser cu, IStorageService storage, SettingsService settings, CancellationToken ct) =>

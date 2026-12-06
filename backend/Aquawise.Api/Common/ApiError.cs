@@ -7,7 +7,7 @@ namespace Aquawise.Api.Common;
 public sealed record ApiError(int Status, string Code, string Title, IDictionary<string, string[]>? Errors = null)
 {
     public static ApiError NotFound(string what) =>
-        new(StatusCodes.Status404NotFound, $"{what.ToUpperInvariant()}_NOT_FOUND", $"{what} not found.");
+        new(StatusCodes.Status404NotFound, $"{what.ToUpperInvariant().Replace(' ', '_')}_NOT_FOUND", $"{what} not found.");
 
     public static ApiError Validation(IDictionary<string, string[]> errors) =>
         new(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", "One or more fields are invalid.", errors);

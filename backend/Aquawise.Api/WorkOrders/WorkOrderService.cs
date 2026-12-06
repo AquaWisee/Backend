@@ -237,6 +237,37 @@ public sealed class WorkOrderService(AquawiseDbContext db, ICurrentUser cu, Live
             return null;
         });
 
+    /// <summary>
+    /// Title, priority, instructions, target date of an open order (PRD §4.1: the supervisor may
+    /// change the priority). Raising it to HIGH pushes WORK_ORDER_HIGH_PRIORITY to the technician (FR-7.2).
+    /// </summary>
+    public async Task<Result<WorkOrderDto>> UpdateAsync(Guid id, UpdateWorkOrderRequest req, CancellationToken ct)
+    {
+        var v = new Validator();
+        if (req.Title is not null) v.Require("title", req.Title, 150);
+        v.MaxLength("instructions", req.Instructions, 4000);
+        if (!v.IsValid) return v.ToError();
+
+        var loaded = await LoadForActionAsync(id, ct);
+        if (!loaded.Ok) return loaded.Error!;
+        var w = loaded.Value!;
+        if (WorkOrder.ClosedStatuses.Contains(w.Status))
+            return ApiError.Conflict("INVALID_STATUS_TRANSITION", $"The work order is {PgLabel.Of(w.Status)}; it can't be edited.");
+
+        var raised = req.Priority == WorkOrderPriority.High && w.Priority != WorkOrderPriority.High;
+        if (req.Title is not null) w.Title = req.Title.Trim();
+        if (req.Priority is { } priority) w.Priority = priority;
+        if (req.Instructions is not null) w.Instructions = Clean(req.Instructions);
+        if (req.TargetDate is { } target) w.TargetDate = target;
+        if (raised && w.AssignedTo is { } tech)
+            notifications.Notify([tech], NotificationTypes.WorkOrderHighPriority, $"{w.WoNo} is now HIGH priority",
+                $"{Place(w)}: {w.Title}.", w.Id);
+        await db.SaveChangesAsync(ct);
+
+        await PublishAsync(w, w.Status, null, statusChanged: true, ct);   // clients refresh the card
+        return (await DetailAsync(w.Id, ct))!;
+    }
+
     public Task<Result<WorkOrderDto>> SubmitAsync(Guid id, NoteRequest req, CancellationToken ct) =>
         ActAsync(id, WorkOrderAction.Submit, WorkOrderEventType.Submitted, req.Note, ct, async w =>
         {

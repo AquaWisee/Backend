@@ -13,11 +13,17 @@ namespace Aquawise.Api.Monitoring;
 /// <item>Channel OK → STALE after channel_stale_after_s without a reading (FR-2.3); a device
 /// with a stale channel is STALE.</item>
 /// <item>Time-based rules: flow episodes that stopped, pumps still running past the limit.</item>
+/// <item>Once a day, retention (PRD §4.1): raw readings after reading_retention_days (90),
+/// heartbeats after heartbeat_retention_days (7), ingest rejections after 30 days. Roll-ups,
+/// alerts, work order history and the audit log are kept.</item>
 /// </list>
 /// </summary>
 public sealed class MonitoringSweepService(IServiceScopeFactory scopes, SettingsService settings, MonitoringLock gate,
     ILogger<MonitoringSweepService> logger) : BackgroundService
 {
+    private const int RetentionBatch = 10_000;
+    private DateTimeOffset _nextRetention = DateTimeOffset.MinValue;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Let the first MQTT messages (queued while the API was down) land before judging silence.
@@ -31,6 +37,11 @@ public sealed class MonitoringSweepService(IServiceScopeFactory scopes, Settings
                 var s = await settings.AllAsync(stoppingToken);
                 interval = TimeSpan.FromSeconds((double)Math.Clamp(SettingsService.Number(s, "rule_sweep_interval_s", 15), 5, 300));
                 await TickAsync(DateTimeOffset.UtcNow, stoppingToken);
+                if (DateTimeOffset.UtcNow >= _nextRetention)
+                {
+                    _nextRetention = DateTimeOffset.UtcNow.AddDays(1);
+                    await RetentionAsync(DateTimeOffset.UtcNow, stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -103,6 +114,36 @@ public sealed class MonitoringSweepService(IServiceScopeFactory scopes, Settings
             await tx.CommitAsync(ct);
         }
         await live.FlushAsync();
+    }
+
+    public async Task<int> RetentionAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AquawiseDbContext>();
+        var s = await settings.AllAsync(ct);
+        var readingDays = Math.Max(7, SettingsService.Number(s, "reading_retention_days", 90));
+        var heartbeatDays = Math.Max(1, SettingsService.Number(s, "heartbeat_retention_days", 7));
+
+        var deleted = await DeleteOlderAsync(db, "sensor_readings", "device_ts", now.AddDays((double)-readingDays), ct)
+                    + await DeleteOlderAsync(db, "device_heartbeats", "received_at", now.AddDays((double)-heartbeatDays), ct)
+                    + await DeleteOlderAsync(db, "ingest_rejections", "received_at", now.AddDays(-30), ct);
+        if (deleted > 0) logger.LogInformation("Retention removed {Rows} old rows", deleted);
+        return deleted;
+    }
+
+    // In batches, so a first run on a big table doesn't hold one long lock. Table and column are constants.
+    private static async Task<int> DeleteOlderAsync(AquawiseDbContext db, string table, string column,
+        DateTimeOffset before, CancellationToken ct)
+    {
+        int total = 0, batch;
+        do
+        {
+            batch = await db.ExecuteAsync(
+                $"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {column} < @before LIMIT {RetentionBatch})",
+                ct, ("before", before));
+            total += batch;
+        } while (batch == RetentionBatch);
+        return total;
     }
 
     private static Task Delay(TimeSpan delay, CancellationToken ct) =>

@@ -4,10 +4,12 @@
 // Day 3: rules engine, alert de-duplication, alert and threshold APIs.
 // Day 4: work orders and their status rules, notifications + FCM push, photo storage (Supabase).
 // Day 5: calibration and accuracy records, water rates and cost estimates, PDF/CSV reports.
+// Day 6: AI-assisted summary (F10), settings and audit log, retention, rate limits.
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Aquawise.Api.Ai;
 using Aquawise.Api.Alerts;
 using Aquawise.Api.Auth;
 using Aquawise.Api.Common;
@@ -84,6 +86,14 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(RateLimits.Login, http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy(RateLimits.Uploads, http => PerUser(http, 30));
+    o.AddPolicy(RateLimits.Heavy, http => PerUser(http, 10));
+
+    // Signed-in user when known (these endpoints need auth), else the client IP.
+    static RateLimitPartition<string> PerUser(HttpContext http, int perMinute) =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            http.User.FindFirst(AuthClaims.Subject)?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) });
 });
 
 // The API sits behind Caddy (port 8080 is not published), so trust its X-Forwarded-* headers.
@@ -134,6 +144,7 @@ builder.Services.AddHostedService<FcmPushWorker>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<WorkOrderService>();
 builder.Services.AddScoped<ReportBuilder>();
+var aiProvider = builder.Services.AddAiSummaries(config);
 // Free for organisations under USD 1M revenue (capstone/academic use qualifies).
 QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 
@@ -147,6 +158,7 @@ if (config.GetValue("Database:MigrateOnStartup", true))
 }
 await AdminSeeder.SeedAsync(app.Services);
 app.Logger.LogInformation("File storage: {Provider}", app.Services.GetRequiredService<IStorageService>().Provider);
+app.Logger.LogInformation("AI summaries: {Provider}", aiProvider);
 
 // ---------------------------------------------------------------- pipeline
 app.UseForwardedHeaders();
@@ -197,6 +209,8 @@ api.MapNotificationEndpoints();
 api.MapCalibrationEndpoints();
 api.MapCostEndpoints();
 api.MapReportEndpoints();
+api.MapAiSummaryEndpoints();
+api.MapSettingsEndpoints();
 api.MapLocalFiles();
 
 app.MapHub<LiveHub>("/hubs/live");

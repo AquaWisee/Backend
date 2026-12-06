@@ -70,6 +70,9 @@ services:
       Storage__LocalPath: /data/storage
       # FCM push: service-account JSON at ./secrets/firebase.json. Missing file = pushes are only logged.
       Firebase__CredentialsPath: ${FIREBASE_CREDENTIALS_PATH:-}
+      Ai__Provider: ${AI_PROVIDER:-template}
+      Ai__Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Ai__Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
       TZ: UTC
     volumes:
       - ./volumes/api-storage:/data/storage

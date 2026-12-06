@@ -2,6 +2,8 @@
 // Day 1: SQL migrations, auth (JWT + refresh tokens), F11 CRUD APIs, MQTT ingestion.
 // Day 2: roll-ups, device status sweep, SignalR live events, readings and dashboard APIs.
 // Day 3: rules engine, alert de-duplication, alert and threshold APIs.
+// Day 4: work orders and their status rules, notifications + FCM push, photo storage (Supabase).
+// Day 5: calibration and accuracy records, water rates and cost estimates, PDF/CSV reports.
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,7 +15,11 @@ using Aquawise.Api.Data;
 using Aquawise.Api.Endpoints;
 using Aquawise.Api.Ingestion;
 using Aquawise.Api.Monitoring;
+using Aquawise.Api.Notifications;
 using Aquawise.Api.Realtime;
+using Aquawise.Api.Reports;
+using Aquawise.Api.Storage;
+using Aquawise.Api.WorkOrders;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -65,6 +71,9 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Admin, p => p.RequireRole(RoleNames.Admin))
     .AddPolicy(Policies.WebStaff, p => p.RequireRole(RoleNames.Admin, RoleNames.FacilityManager, RoleNames.Supervisor))
     .AddPolicy(Policies.FacilityManager, p => p.RequireRole(RoleNames.FacilityManager))
+    .AddPolicy(Policies.Supervisor, p => p.RequireRole(RoleNames.Supervisor))
+    .AddPolicy(Policies.Technician, p => p.RequireRole(RoleNames.Technician))
+    .AddPolicy(Policies.CalibrationView, p => p.RequireRole(RoleNames.Admin, RoleNames.FacilityManager))
     // Every endpoint needs a signed-in user unless it opts out with AllowAnonymous.
     .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser().Build());
@@ -117,6 +126,17 @@ builder.Services.AddHostedService<MonitoringSweepService>();
 builder.Services.AddSignalR().AddJsonProtocol(o =>
     o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper)));
 
+// ---------------------------------------------------------------- work orders, storage, push, reports (F6–F9)
+builder.Services.AddStorage(config, builder.Environment);
+builder.Services.AddSingleton(config.GetSection("Firebase").Get<FirebaseOptions>() ?? new FirebaseOptions());
+builder.Services.AddSingleton<PushQueue>();
+builder.Services.AddHostedService<FcmPushWorker>();
+builder.Services.AddScoped<NotificationService>();
+builder.Services.AddScoped<WorkOrderService>();
+builder.Services.AddScoped<ReportBuilder>();
+// Free for organisations under USD 1M revenue (capstone/academic use qualifies).
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+
 var app = builder.Build();
 
 // ---------------------------------------------------------------- startup tasks
@@ -126,6 +146,7 @@ if (config.GetValue("Database:MigrateOnStartup", true))
     await migrator.MigrateAsync();
 }
 await AdminSeeder.SeedAsync(app.Services);
+app.Logger.LogInformation("File storage: {Provider}", app.Services.GetRequiredService<IStorageService>().Provider);
 
 // ---------------------------------------------------------------- pipeline
 app.UseForwardedHeaders();
@@ -171,6 +192,12 @@ api.MapReadingEndpoints();
 api.MapDashboardEndpoints();
 api.MapAlertEndpoints();
 api.MapRuleEndpoints();
+api.MapWorkOrderEndpoints();
+api.MapNotificationEndpoints();
+api.MapCalibrationEndpoints();
+api.MapCostEndpoints();
+api.MapReportEndpoints();
+api.MapLocalFiles();
 
 app.MapHub<LiveHub>("/hubs/live");
 

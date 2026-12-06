@@ -3,10 +3,9 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db mqtt
 #   cd backend/Aquawise.Api && dotnet run          # uses appsettings.Development.json
 #
-# appsettings.Development.json expects the password "aquawise-dev" for both
-# PostgreSQL and the MQTT backend user, so on a dev laptop set in .env:
-#   POSTGRES_PASSWORD=aquawise-dev
-#   MQTT_BACKEND_PASSWORD=aquawise-dev
+# The API reads its dev connection string and passwords from dotnet user-secrets
+# (see README). Use the same POSTGRES_PASSWORD and MQTT_BACKEND_PASSWORD there
+# as in your .env,
 # then run scripts/mqtt-init.sh. Mosquitto also needs a certificate for its 8883
 # listener: scripts/gen-dev-certs.sh localhost
 #

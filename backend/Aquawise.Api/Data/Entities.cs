@@ -308,7 +308,7 @@ public class Alert : IAudited, ITimestamped
         [AlertStatus.Open, AlertStatus.Acknowledged, AlertStatus.InMaintenance];
 }
 
-// ---------------------------------------------------------------- calibration
+// ---------------------------------------------------------------- calibration (F8)
 public class CalibrationFactor
 {
     public Guid Id { get; set; }
@@ -318,6 +318,179 @@ public class CalibrationFactor
     public DateTimeOffset EffectiveFrom { get; set; }
     public Guid? AppliedBy { get; set; }
     public string? Note { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>One calibration run (FR-8.1): pulses counted from the channel's readings between start and stop.</summary>
+public class CalibrationTrial
+{
+    public Guid Id { get; set; }
+    public Guid ChannelId { get; set; }
+    public TrialStatus Status { get; set; } = TrialStatus.Running;
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? StoppedAt { get; set; }
+    public int? Pulses { get; set; }
+    public decimal? ReferenceLiters { get; set; }
+    public FlowCondition? FlowCondition { get; set; }
+    public decimal? ComputedK { get; set; }
+    public Guid TesterUserId { get; set; }
+    public string? Notes { get; set; }
+
+    public User Tester { get; set; } = null!;
+}
+
+/// <summary>FR-8.4–8.6. error_abs and error_pct are computed by the database.</summary>
+public class AccuracyTest : ICreated
+{
+    public Guid Id { get; set; }
+    public Guid ChannelId { get; set; }
+    public decimal ActualValue { get; set; }
+    public decimal SensorValue { get; set; }
+    public string Unit { get; set; } = "L";
+    public decimal ErrorAbs { get; set; }
+    public decimal ErrorPct { get; set; }
+    public FlowCondition? FlowCondition { get; set; }
+    public TestResult Result { get; set; }
+    public Guid TestedBy { get; set; }
+    public DateTimeOffset TestedAt { get; set; }
+    public string? Notes { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public User Tester { get; set; } = null!;
+}
+
+// ---------------------------------------------------------------- maintenance (F6, F7)
+/// <summary>created_at set by AquawiseDbContext on insert.</summary>
+public interface ICreated
+{
+    DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>History lives in work_order_events (append-only), so the work order itself is not audited twice.</summary>
+public class WorkOrder : ITimestamped
+{
+    public Guid Id { get; set; }
+    // null until saved: EF then leaves it out of the INSERT and the database numbers it (wo_no_seq).
+    public string WoNo { get; set; } = null!;
+    public Guid FacilityId { get; set; }
+    public Guid? AlertId { get; set; }
+    public WorkOrderType Type { get; set; }
+    public string Title { get; set; } = "";
+    public WorkOrderPriority Priority { get; set; } = WorkOrderPriority.Medium;
+    public WorkOrderStatus Status { get; set; } = WorkOrderStatus.Reported;
+    public Guid? ZoneId { get; set; }
+    public Guid? EquipmentId { get; set; }
+    public string? Instructions { get; set; }
+    public DateOnly? TargetDate { get; set; }
+    public Guid CreatedBy { get; set; }
+    public Guid? AssignedTo { get; set; }
+    public DateTimeOffset? AssignedAt { get; set; }
+    public DateTimeOffset? SubmittedAt { get; set; }
+    public Guid? VerifiedBy { get; set; }
+    public DateTimeOffset? VerifiedAt { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
+    public string? CancelReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public Zone? Zone { get; set; }
+    public Equipment? Equipment { get; set; }
+    public Alert? Alert { get; set; }
+    public User CreatedByUser { get; set; } = null!;
+    public User? AssignedToUser { get; set; }
+    public User? VerifiedByUser { get; set; }
+
+    public static readonly WorkOrderStatus[] ClosedStatuses = [WorkOrderStatus.Completed, WorkOrderStatus.Cancelled];
+}
+
+public class WorkOrderEvent
+{
+    public long Id { get; set; }
+    public Guid WorkOrderId { get; set; }
+    public WorkOrderEventType Type { get; set; }
+    public WorkOrderStatus? FromStatus { get; set; }
+    public WorkOrderStatus? ToStatus { get; set; }
+    public Guid ActorUserId { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+
+    public User Actor { get; set; } = null!;
+}
+
+public class WorkOrderUpdate : ICreated
+{
+    public Guid Id { get; set; }
+    public Guid WorkOrderId { get; set; }
+    public Guid TechnicianId { get; set; }
+    public bool ProblemFound { get; set; }
+    public string Finding { get; set; } = "";
+    public Guid? ConfirmedZoneId { get; set; }
+    public Guid? ConfirmedEquipmentId { get; set; }
+    public string? ConfirmedLocationText { get; set; }
+    public string? ActionTaken { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public User Technician { get; set; } = null!;
+    public Zone? ConfirmedZone { get; set; }
+    public Equipment? ConfirmedEquipment { get; set; }
+    public List<MediaFile> Photos { get; set; } = [];
+}
+
+/// <summary>A file in object storage (Supabase private bucket, or local disk offline).</summary>
+public class MediaFile : ICreated
+{
+    public Guid Id { get; set; }
+    public MediaKind Kind { get; set; }
+    public Guid? WorkOrderUpdateId { get; set; }
+    public string StoragePath { get; set; } = "";
+    public string MimeType { get; set; } = "";
+    public int SizeBytes { get; set; }
+    public string Sha256 { get; set; } = "";
+    public Guid? UploadedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// ---------------------------------------------------------------- reports, notifications (F9, push)
+public class Report : ICreated
+{
+    public Guid Id { get; set; }
+    public ReportType Type { get; set; }
+    public ReportFormat Format { get; set; }
+    public Guid FacilityId { get; set; }
+    public DateOnly PeriodFrom { get; set; }
+    public DateOnly PeriodTo { get; set; }
+    public Guid? FileId { get; set; }
+    public Guid RequestedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public MediaFile? File { get; set; }
+    public User RequestedByUser { get; set; } = null!;
+}
+
+public class Notification : ICreated
+{
+    public Guid Id { get; set; }
+    public Guid RecipientUserId { get; set; }
+    public string Type { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? Body { get; set; }
+    public string Payload { get; set; } = "{}";   // jsonb
+    public Guid? WorkOrderId { get; set; }
+    public Guid? AlertId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? DeliveredAt { get; set; }
+    public DateTimeOffset? ReadAt { get; set; }
+}
+
+/// <summary>An FCM registration token of a signed-in phone or browser.</summary>
+public class DeviceToken : ICreated
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public DevicePlatform Platform { get; set; }
+    public string Token { get; set; } = "";
+    public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 

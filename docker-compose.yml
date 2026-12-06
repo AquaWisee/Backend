@@ -63,7 +63,17 @@ services:
       Bootstrap__AdminPassword: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       # Scalar API reference at /scalar (keep on during the sprint; off for the defense)
       ApiDocs__Enabled: ${API_DOCS_ENABLED:-true}
+      # Photos and reports: Supabase private bucket. Left empty, files go to the api-storage volume.
+      Supabase__Url: ${SUPABASE_URL:-}
+      Supabase__ServiceRoleKey: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      Supabase__Bucket: ${SUPABASE_BUCKET:-aquawise}
+      Storage__LocalPath: /data/storage
+      # FCM push: service-account JSON at ./secrets/firebase.json. Missing file = pushes are only logged.
+      Firebase__CredentialsPath: ${FIREBASE_CREDENTIALS_PATH:-}
       TZ: UTC
+    volumes:
+      - ./volumes/api-storage:/data/storage
+      - ./secrets:/run/secrets/aquawise:ro
     # No depends_on mqtt: the ingestion service must reconnect to the broker on its
     # own anyway, and the broker cannot start until its TLS certificate exists.
     depends_on:

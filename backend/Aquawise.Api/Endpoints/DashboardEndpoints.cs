@@ -29,7 +29,7 @@ public sealed record AlertCounts(int Open, int High, int Medium, int Low);
 public sealed record DashboardDto(Guid FacilityId, string TimeZone, DateTimeOffset AsOf, DashboardTotals Totals,
     IReadOnlyList<ZoneTile> Zones, IReadOnlyList<TankTile> Tanks, IReadOnlyList<PumpTile> Pumps,
     IReadOnlyList<DeviceTile> Devices, AlertCounts Alerts, IReadOnlyList<SuspectedLeakZone> SuspectedLeaks,
-    IReadOnlyList<object> RecentWorkOrders);
+    IReadOnlyList<Aquawise.Api.WorkOrders.WorkOrderSummary> RecentWorkOrders);
 
 public static class DashboardEndpoints
 {
@@ -148,7 +148,9 @@ public static class DashboardEndpoints
             new AlertCounts(open.Count, open.Count(a => a.Severity == AlertSeverity.High),
                 open.Count(a => a.Severity == AlertSeverity.Medium), open.Count(a => a.Severity == AlertSeverity.Low)),
             await AlertEndpoints.SuspectedLeaksAsync(db, facilityId, ct),
-            []);   // Day 4: recent work orders
+            await db.WorkOrders.AsNoTracking().Where(w => w.FacilityId == facilityId)
+                .OrderByDescending(w => w.UpdatedAt).Take(5)
+                .Select(Aquawise.Api.WorkOrders.WorkOrderProjections.ToSummary).ToListAsync(ct));
     }
 
     private static EquipmentRef Ref(Equipment e) => new(e.Id, e.Code, e.Name, e.Type);

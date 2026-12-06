@@ -8,6 +8,7 @@ namespace Aquawise.Api.Endpoints;
 
 public sealed record LoginRequest(string Email, string Password);
 public sealed record RefreshRequest(string RefreshToken);
+public sealed record LogoutRequest(string? RefreshToken, string? DeviceToken);
 public sealed record UpdateMeRequest(string FirstName, string LastName, string? Phone);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
@@ -42,11 +43,14 @@ public static class AuthEndpoints
             return result.Ok ? Results.Ok(await ToResponse(result.Value!, db, ct)) : result.Error!.ToResult();
         }).WithSummary("Exchange a refresh token for new tokens (the old refresh token stops working)");
 
-        auth.MapPost("/logout", async (RefreshRequest req, AuthService svc, CancellationToken ct) =>
+        auth.MapPost("/logout", async (LogoutRequest req, AuthService svc, AquawiseDbContext db, CancellationToken ct) =>
         {
             if (!string.IsNullOrWhiteSpace(req.RefreshToken)) await svc.LogoutAsync(req.RefreshToken, ct);
+            // Stop pushing to this phone. The token alone identifies it; no login needed to drop it.
+            if (!string.IsNullOrWhiteSpace(req.DeviceToken))
+                await db.DeviceTokens.Where(t => t.Token == req.DeviceToken).ExecuteDeleteAsync(ct);
             return Results.NoContent();
-        }).WithSummary("Revoke a refresh token");
+        }).WithSummary("Revoke a refresh token and forget this device's FCM token");
 
         var me = api.MapGroup("/me").WithTags("Auth").RequireAuthorization();
 
